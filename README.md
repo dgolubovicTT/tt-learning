@@ -18,6 +18,14 @@ Writing and reasoning about Tensix kernels, on a Wormhole N150.
 | [Roofline](kernel-programming/roofline.html) | Interactive performance model. What bandwidth and compute throughput actually mean, how `GB/s`, `TFLOP/s` and `FLOP/byte` connect, where both hardware ceilings come from on Wormhole and Blackhole, and a live chart with knobs for algorithm, data format, cores, fidelity and clock. |
 | [Crossing the Ridge](kernel-programming/test.html) | A 19-statement true/false self-test on which performance levers actually move a kernel between the memory-bound and compute-bound regimes. |
 
+### [Model architecture](model-architecture/)
+
+What the layers themselves are doing.
+
+| Page | What it is |
+|---|---|
+| [Gated DeltaNet](model-architecture/gated-deltanet.html) | Slide deck on linear attention as a fixed-size associative memory. Why a matrix stores key–value pairs, why `+=` can never update an entry, how the delta rule and a decay gate fix that, and the asymmetric QK/V head layout that ships in Qwen3-Next. |
+
 ## Layout
 
 ```

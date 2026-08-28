@@ -1,0 +1,522 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gated DeltaNet — a memory you write to</title>
+<style>
+  :root{
+    --bg:#0d1117; --bg2:#161b22; --panel:#1c2230;
+    --fg:#e6edf3; --dim:#8b949e; --faint:#6e7681;
+    --accent:#3fb9c4;      /* keys / addresses */
+    --accent2:#e8a33d;     /* values / content */
+    --accent3:#a371f7;     /* queries */
+    --bad:#f0616d; --good:#56d364;
+    --line:#2d3542;
+    --mono:'SF Mono',ui-monospace,'JetBrains Mono',Menlo,Consolas,monospace;
+    --sans:-apple-system,BlinkMacSystemFont,'Segoe UI',Inter,system-ui,sans-serif;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{background:var(--bg);color:var(--fg);font-family:var(--sans);
+       overflow:hidden;-webkit-font-smoothing:antialiased}
+
+  /* ---------- chrome ---------- */
+  #deck{position:relative;height:100vh;width:100vw}
+  .slide{position:absolute;inset:0;display:none;flex-direction:column;
+         justify-content:center;padding:5vh 7vw 9vh;overflow-y:auto}
+  .slide.on{display:flex;animation:in .32s cubic-bezier(.2,.7,.3,1)}
+  @keyframes in{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+  #bar{position:fixed;top:0;left:0;height:2px;background:var(--accent);
+       transition:width .3s ease;z-index:50}
+  #nav{position:fixed;bottom:18px;right:24px;display:flex;gap:8px;align-items:center;z-index:50}
+  #nav button{background:var(--panel);color:var(--dim);border:1px solid var(--line);
+    border-radius:6px;width:32px;height:28px;cursor:pointer;font-size:14px;transition:.15s}
+  #nav button:hover{color:var(--fg);border-color:var(--accent)}
+  #count{font-family:var(--mono);font-size:12px;color:var(--faint);
+         letter-spacing:.05em;min-width:44px;text-align:right}
+  #hint{position:fixed;bottom:20px;left:24px;font-size:11px;color:var(--faint);
+        font-family:var(--mono);letter-spacing:.04em;z-index:50}
+  .crumb{position:fixed;top:20px;left:24px;font-family:var(--mono);font-size:11px;
+         letter-spacing:.1em;text-transform:uppercase;color:var(--faint);z-index:50}
+  .crumb a{color:var(--faint);text-decoration:none;border-bottom:1px solid var(--line)}
+  .crumb a:hover{color:var(--fg)}
+
+  /* ---------- type ---------- */
+  .kicker{font-family:var(--mono);font-size:11px;letter-spacing:.18em;
+          text-transform:uppercase;color:var(--accent);margin-bottom:18px}
+  h1{font-size:clamp(38px,5.6vw,76px);font-weight:650;letter-spacing:-.03em;line-height:1.02}
+  h2{font-size:clamp(25px,3.1vw,40px);font-weight:600;letter-spacing:-.02em;
+     margin-bottom:24px;line-height:1.12}
+  .sub{font-size:clamp(16px,1.7vw,22px);color:var(--dim);line-height:1.5;
+       max-width:46ch;margin-top:20px;font-weight:350}
+  p{font-size:clamp(14px,1.35vw,18px);line-height:1.62;color:#c9d4e0;max-width:76ch}
+  p+p{margin-top:14px}
+  strong{color:var(--fg);font-weight:600}
+  em{font-style:italic;color:var(--fg)}
+  .k{color:var(--accent);font-weight:600}
+  .v{color:var(--accent2);font-weight:600}
+  .q{color:var(--accent3);font-weight:600}
+  .d{color:var(--good);font-weight:600}
+  code{font-family:var(--mono);font-size:.92em;background:#ffffff0d;
+       padding:2px 6px;border-radius:4px;color:#b9c6d4}
+  sup,sub{font-size:.62em}
+
+  /* ---------- equations ---------- */
+  .eq{font-family:var(--mono);font-size:clamp(16px,2.05vw,27px);
+      letter-spacing:-.01em;line-height:1.7;padding:20px 26px;background:var(--bg2);
+      border-left:2px solid var(--accent);border-radius:0 8px 8px 0;
+      margin:20px 0;overflow-x:auto}
+  .eq.tight{font-size:clamp(14px,1.55vw,20px);padding:15px 22px}
+  .eq.big{font-size:clamp(18px,2.5vw,34px)}
+  .eq .note{color:var(--faint);font-size:.62em;letter-spacing:.02em}
+
+  /* ---------- layout ---------- */
+  .cols{display:grid;grid-template-columns:1fr 1fr;gap:38px;align-items:start}
+  .card{background:var(--bg2);border:1px solid var(--line);border-radius:10px;padding:20px 22px}
+  .card h3{font-size:13px;font-family:var(--mono);letter-spacing:.1em;
+           text-transform:uppercase;color:var(--dim);margin-bottom:12px;font-weight:500}
+  .card.warn{border-color:#f0616d44}
+  .card.gate{border-color:#3fb9c455;background:#111a20}
+  table{border-collapse:collapse;font-size:clamp(13px,1.2vw,16.5px);margin-top:6px}
+  th,td{text-align:left;padding:7px 18px 7px 0;border-bottom:1px solid var(--line)}
+  th{font-family:var(--mono);font-size:11px;letter-spacing:.1em;text-transform:uppercase;
+     color:var(--faint);font-weight:500}
+  td:first-child{font-family:var(--mono);color:var(--accent2)}
+
+  /* ---------- matrices ---------- */
+  .stage{display:flex;gap:clamp(20px,3vw,52px);flex-wrap:wrap;align-items:flex-start;margin-top:6px}
+  .block{display:flex;flex-direction:column;gap:12px}
+  .blabel{font-family:var(--mono);font-size:clamp(12px,1.25vw,16.5px);
+          color:var(--fg);letter-spacing:-.01em;white-space:nowrap}
+  .blabel .idx{color:var(--accent);margin-right:8px}
+  .viz{display:flex;gap:11px;align-items:center}
+  .mat,.colv,.rowv{display:inline-grid;gap:3px;font-family:var(--mono);padding:7px 5px;
+       border-left:2px solid var(--faint);border-right:2px solid var(--faint);border-radius:3px}
+  .cell{width:40px;height:31px;display:grid;place-items:center;font-size:13.5px;
+        background:#ffffff08;border-radius:3px;color:#cbd5e1}
+  .colv{grid-template-columns:auto}
+  .rowv{grid-auto-flow:column}
+  .op{font-family:var(--mono);font-size:19px;color:var(--faint);padding:0 1px}
+  .tag{font-family:var(--mono);font-size:11.5px;color:var(--faint);
+       margin-top:5px;letter-spacing:.03em}
+  .cV{color:var(--accent2)} .cK{color:var(--accent)} .cQ{color:var(--accent3)}
+  .cG{color:var(--good)}
+  .fill{background:rgba(232,163,61,.17)}
+  .fillk{background:rgba(63,185,196,.15)}
+  .fillq{background:rgba(163,113,247,.16)}
+  .fillg{background:rgba(86,211,100,.15)}
+</style>
+</head>
+<body>
+
+<div id="bar"></div>
+<p class="crumb"><a href="../">tt-learning</a> &nbsp;/&nbsp; <a href="./">model architecture</a> &nbsp;/&nbsp; gated deltanet</p>
+<div id="deck">
+
+<!-- ============ 1 · title ============ -->
+<section class="slide">
+  <div class="kicker">Linear attention · associative memory</div>
+  <h1>Gated DeltaNet</h1>
+  <div class="sub">
+    No KV cache. One fixed-size matrix that you probe, edit in place,
+    and read back — the same size at 1k tokens as at 1M.
+  </div>
+  <div style="margin-top:44px;font-family:var(--mono);font-size:13px;color:var(--faint);letter-spacing:.05em">
+    matrix memory &nbsp;→&nbsp; <span class="d">delta rule</span>
+    <span style="opacity:.6">(DeltaNet)</span> &nbsp;→&nbsp;
+    + <span style="color:var(--accent)">decay gate</span>
+    <span style="opacity:.6">(Gated DeltaNet)</span>
+  </div>
+</section>
+
+<!-- ============ 2 · core idea ============ -->
+<section class="slide">
+  <div class="kicker">The core idea</div>
+  <h2>A matrix <em>is</em> an associative memory</h2>
+  <div class="cols">
+    <div>
+      <div class="eq">
+        <span class="note">S ∈ ℝ<sup>D×P</sup> &nbsp; — the entire state</span><br><br>
+        write &nbsp;&nbsp;S &nbsp;+=&nbsp; <span class="v">v</span> <span class="k">k</span><sup>T</sup><br>
+        <span class="note">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;outer product · rank 1</span><br><br>
+        probe &nbsp;&nbsp;o &nbsp;=&nbsp; S <span class="q">q</span><br>
+        <span class="note">&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;matrix–vector</span>
+      </div>
+    </div>
+    <div>
+      <p>Why does probing return anything sensible? Expand it:</p>
+      <div class="eq tight">S <span class="q">q</span> &nbsp;=&nbsp; Σ<sub>s</sub> <span class="v">v</span><sub>s</sub> (<span class="k">k</span><sub>s</sub><sup>T</sup><span class="q">q</span>)</div>
+      <p>
+        Every stored value comes back <strong>weighted by how well its key matches
+        the query</strong>. That's attention — softmax removed, and the sum
+        <em>pre-accumulated</em> into <code>S</code> rather than recomputed each step.
+      </p>
+      <p style="margin-top:18px">
+        <span class="k">Keys</span> are <strong>addresses</strong>.
+        <span class="v">Values</span> are <strong>content</strong>.
+        <span class="q">Queries</span> are <strong>lookups</strong>.
+      </p>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 3 · concrete ============ -->
+<section class="slide">
+  <div class="kicker">Concretely, in 2D</div>
+  <h2 style="margin-bottom:20px">Two facts inside one 2×2 matrix</h2>
+
+  <div class="stage">
+    <!-- write 1 -->
+    <div class="block">
+      <div class="blabel"><span class="idx">①</span>S &nbsp;=&nbsp; <span class="cV">v</span><sub>1</sub> <span class="cK">k</span><sub>1</sub><sup>T</sup></div>
+      <div class="viz">
+        <div class="colv"><div class="cell cV fill">5</div><div class="cell cV fill">7</div></div>
+        <div class="op">⊗</div>
+        <div class="rowv"><div class="cell cK fillk">1</div><div class="cell cK fillk">0</div></div>
+        <div class="op">=</div>
+        <div class="mat" style="grid-template-columns:repeat(2,auto)">
+          <div class="cell cV fill">5</div><div class="cell">0</div>
+          <div class="cell cV fill">7</div><div class="cell">0</div>
+        </div>
+      </div>
+      <div class="tag">column ⊗ row → fills <span class="cK">column 1</span> only</div>
+    </div>
+
+    <!-- write 2 -->
+    <div class="block">
+      <div class="blabel"><span class="idx">②</span>S &nbsp;+=&nbsp; <span class="cV">v</span><sub>2</sub> <span class="cK">k</span><sub>2</sub><sup>T</sup></div>
+      <div class="viz">
+        <div class="colv"><div class="cell cV fill">2</div><div class="cell cV fill">9</div></div>
+        <div class="op">⊗</div>
+        <div class="rowv"><div class="cell cK fillk">0</div><div class="cell cK fillk">1</div></div>
+        <div class="op">→</div>
+        <div class="mat" style="grid-template-columns:repeat(2,auto)">
+          <div class="cell cV fill">5</div><div class="cell cV fill">2</div>
+          <div class="cell cV fill">7</div><div class="cell cV fill">9</div>
+        </div>
+      </div>
+      <div class="tag">lands in <span class="cK">column 2</span> — untouched by ①</div>
+    </div>
+  </div>
+
+  <div class="stage" style="margin-top:34px">
+    <div class="block">
+      <div class="blabel"><span class="idx">③</span>o &nbsp;=&nbsp; S <span class="cQ">q</span>,&nbsp; <span class="cQ">q</span> = <span class="cK">k</span><sub>1</sub></div>
+      <div class="viz">
+        <div class="mat" style="grid-template-columns:repeat(2,auto)">
+          <div class="cell">5</div><div class="cell">2</div><div class="cell">7</div><div class="cell">9</div>
+        </div>
+        <div class="op">×</div>
+        <div class="colv"><div class="cell cQ fillq">1</div><div class="cell cQ fillq">0</div></div>
+        <div class="op">=</div>
+        <div class="colv"><div class="cell cG fillg">5</div><div class="cell cG fillg">7</div></div>
+      </div>
+      <div class="tag">= <span class="cV">v</span><sub>1</sub> &nbsp;exactly&nbsp; ✓</div>
+    </div>
+
+    <div class="block">
+      <div class="blabel"><span class="idx">④</span>o &nbsp;=&nbsp; S <span class="cQ">q</span>,&nbsp; <span class="cQ">q</span> = <span class="cK">k</span><sub>2</sub></div>
+      <div class="viz">
+        <div class="mat" style="grid-template-columns:repeat(2,auto)">
+          <div class="cell">5</div><div class="cell">2</div><div class="cell">7</div><div class="cell">9</div>
+        </div>
+        <div class="op">×</div>
+        <div class="colv"><div class="cell cQ fillq">0</div><div class="cell cQ fillq">1</div></div>
+        <div class="op">=</div>
+        <div class="colv"><div class="cell cG fillg">2</div><div class="cell cG fillg">9</div></div>
+      </div>
+      <div class="tag">= <span class="cV">v</span><sub>2</sub> &nbsp;exactly&nbsp; ✓</div>
+    </div>
+
+    <div class="block" style="max-width:30ch">
+      <p style="font-size:15.5px;color:var(--dim)">
+        Clean retrieval from four numbers — <strong>because <span class="k">k</span><sub>1</sub> ⊥
+        <span class="k">k</span><sub>2</sub></strong>. They wrote into different columns.
+      </p>
+      <p style="font-size:15.5px;color:var(--dim)">
+        Capacity is <code>P·D</code> numbers. Overlapping keys, or too many of them, and
+        readouts start bleeding together.
+      </p>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 4 · failure ============ -->
+<section class="slide">
+  <div class="kicker">The failure</div>
+  <h2>Naive accumulation cannot <em>update</em></h2>
+  <div class="cols">
+    <div class="card warn">
+      <h3>Collision on the same key</h3>
+      <p style="font-size:15.5px">
+        Store <span class="v">v</span> at <span class="k">k</span>. Later, the same
+        <span class="k">k</span> needs a new value <span class="v">v′</span>:
+      </p>
+      <div class="eq tight" style="margin:14px 0 12px;border-color:var(--bad)">
+        S &nbsp;=&nbsp; <span class="v">v</span><span class="k">k</span><sup>T</sup> + <span class="v">v′</span><span class="k">k</span><sup>T</sup><br>
+        S<span class="k">k</span> &nbsp;=&nbsp; <span class="v">v</span> + <span class="v">v′</span>
+        &nbsp;&nbsp;<span class="note">✗ we wanted just v′</span>
+      </div>
+      <p style="font-size:15.5px">The stale value never leaves. It just piles up.</p>
+    </div>
+    <div class="card warn">
+      <h3>Saturation</h3>
+      <p style="font-size:15.5px">
+        Keys that aren't orthogonal write into overlapping directions, so every new entry
+        damages its neighbours. Finite capacity plus an unbounded stream of tokens means
+        <code>S</code> fills up and every readout decays toward noise.
+      </p>
+    </div>
+  </div>
+  <p style="margin-top:30px">
+    Same root cause both times: <strong><code>+=</code> is not a write, it's an append.</strong>
+    Attention gets away with appending because its state is allowed to grow. A fixed-size
+    memory can't. It needs a rule that <em>removes before it adds</em>.
+  </p>
+</section>
+
+<!-- ============ 5 · the delta rule ============ -->
+<section class="slide">
+  <div class="kicker">The fix · the delta rule</div>
+  <h2 style="margin-bottom:16px">Write the <em>difference</em>, not the value</h2>
+
+  <p>
+    Before writing, <strong>ask the memory what it already holds</strong> at that address —
+    then store only what's missing.
+  </p>
+
+  <div class="eq big" style="border-color:var(--good)">
+    <span class="note">probe&nbsp;&nbsp;</span> <span class="v">v</span><sub>old</sub> &nbsp;=&nbsp; S <span class="k">k</span><br>
+    <span class="note">write&nbsp;&nbsp;</span> S &nbsp;←&nbsp; S &nbsp;+&nbsp; β
+    <span class="d">( <span class="v">v</span> − <span class="v">v</span><sub>old</sub> )</span>
+    <span class="k">k</span><sup>T</sup>
+    &nbsp;&nbsp;<span class="note">← the Δ</span>
+  </div>
+
+  <div class="cols" style="gap:38px;align-items:start">
+    <div>
+      <p style="font-size:16px">
+        <span class="d">Δ = <span class="v">v</span> − <span class="v">v</span><sub>old</sub></span>
+        is the <strong>correction</strong>. If the memory already answers correctly, Δ = 0 and
+        nothing is written. If it's wrong, exactly the shortfall goes in — so old content is
+        <em>displaced</em> rather than buried under it.
+      </p>
+      <p style="font-size:16px">
+        Compare the failure case: writing <span class="v">v′</span> over
+        <span class="v">v</span> now returns <span class="v">v′</span>, not
+        <span class="v">v</span>&nbsp;+&nbsp;<span class="v">v′</span>.
+      </p>
+    </div>
+    <div>
+      <p style="font-size:16px;margin-bottom:12px">
+        β is a learned scalar, per token per head — <strong>how hard to commit</strong>:
+      </p>
+      <table>
+        <tr><th>β</th><th>behaviour at that address</th></tr>
+        <tr><td>0</td><td>ignore — nothing is written</td></tr>
+        <tr><td>1</td><td>full replace, old value gone</td></tr>
+        <tr><td>0…1</td><td>blend of old and new</td></tr>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 6 · gating ============ -->
+<section class="slide">
+  <div class="kicker">Gated DeltaNet</div>
+  <h2 style="margin-bottom:16px">β edits one entry. <em>α clears the room.</em></h2>
+
+  <p>
+    The delta rule is surgical — it only ever touches the address it was handed. But when the
+    document changes topic, <strong>everything</strong> in memory is stale, and no single write
+    can express that. So add a second scalar: decay the whole state first, then apply the very
+    same delta.
+  </p>
+
+  <div class="eq big" style="border-color:var(--accent)">
+    <span class="note">decay&nbsp;&nbsp;</span> S′ &nbsp;=&nbsp;
+    <span style="color:var(--accent)">α</span> S
+    &nbsp;&nbsp;<span class="note">forget everything a little</span><br>
+    <span class="note">write&nbsp;&nbsp;</span> S &nbsp;←&nbsp; S′ &nbsp;+&nbsp; β
+    <span class="d">( <span class="v">v</span> − S′<span class="k">k</span> )</span>
+    <span class="k">k</span><sup>T</sup>
+    &nbsp;&nbsp;<span class="note">replace one entry</span>
+  </div>
+
+  <div class="cols" style="gap:38px;align-items:start">
+    <div>
+      <p style="font-size:16px;margin-bottom:12px">
+        Two <em>independent</em> kinds of forgetting — and you need both:
+      </p>
+      <table>
+        <tr><th>mechanism</th><th>what it can't do</th></tr>
+        <tr><td style="color:var(--accent)">α only</td><td>uniform decay — can't target one entry <span style="color:var(--faint)">(Mamba2 / GLA)</span></td></tr>
+        <tr><td style="color:var(--accent2)">β only</td><td>targeted replace — can't clear stale context <span style="color:var(--faint)">(DeltaNet)</span></td></tr>
+        <tr><td style="color:var(--good)">both</td><td>— <span style="color:var(--faint)">(Gated DeltaNet)</span></td></tr>
+      </table>
+    </div>
+    <div class="card gate">
+      <h3>α as a time constant</h3>
+      <p style="font-size:15.5px">
+        α ∈ (0,1), one per head per token. Heads learn wildly different values: α ≈ 0.999 is a
+        near-permanent store, α ≈ 0.9 fades within tens of tokens. The model gets a
+        <strong>spectrum of memory lifetimes</strong> for free.
+      </p>
+      <p style="font-size:15px;color:var(--dim)">
+        This pairing is what ships in Qwen3-Next and Qwen3.5, interleaved with full attention
+        3:1 — cheap long context sitting alongside exact recall.
+      </p>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 7 · where the parameters come from ============ -->
+<section class="slide">
+  <div class="kicker">Where do α, β, q, k, v come from?</div>
+  <h2 style="margin-bottom:14px">All five are linear projections of the token</h2>
+
+  <div style="display:flex;gap:clamp(16px,2.4vw,40px);align-items:center;flex-wrap:wrap;margin:18px 0">
+    <div class="eq tight" style="border-color:var(--accent3);line-height:1.95;margin:0;flex:0 0 auto">
+      <span class="q">x</span><sub>t</sub> &nbsp;<span class="note">(d<sub>model</sub> = 2048)</span><br>
+      &nbsp;├─ W<sub>q</sub> ──► <span class="k">q</span> ──► L2 ─────────────┐<br>
+      &nbsp;├─ W<sub>k</sub> ──► <span class="k">k</span> ──► L2 ─────────────┤<br>
+      &nbsp;├─ W<sub>v</sub> ──► <span class="v">v</span> ────────────────────┤<br>
+      &nbsp;├─ W<sub>β</sub> ──► σ(·) ───────────► <span class="v">β</span> ──┤<br>
+      &nbsp;└─ W<sub>α</sub> ──► exp(−A·softplus) ► <span style="color:var(--accent)">α</span> ──┘
+    </div>
+    <div class="op" style="font-size:26px">►</div>
+    <div class="eq tight" style="border-color:var(--good);margin:0;flex:1 1 300px;min-width:280px">
+      <span class="note">decay&nbsp;</span> S′ = <span style="color:var(--accent)">α</span> S<br>
+      <span class="note">write&nbsp;</span> S ← S′ + <span class="v">β</span>
+        <span class="d">(<span class="v">v</span> − S′<span class="k">k</span>)</span> <span class="k">k</span><sup>T</sup><br>
+      <span class="note">read&nbsp;&nbsp;</span> o &nbsp;= S <span class="k">q</span>
+    </div>
+  </div>
+
+  <div class="cols" style="gap:38px;align-items:start;margin-top:4px">
+    <div>
+      <table>
+        <tr><th></th><th>activation</th><th>per head</th><th>role</th></tr>
+        <tr><td class="cK">q</td><td>L2 norm</td><td>128</td><td>lookup address</td></tr>
+        <tr><td class="cK">k</td><td>L2 norm</td><td>128</td><td>write address</td></tr>
+        <tr><td class="cV">v</td><td>—</td><td>128</td><td>content</td></tr>
+        <tr><td class="cV">β</td><td>sigmoid</td><td>scalar</td><td>write strength</td></tr>
+        <tr><td style="color:var(--accent)">α</td><td>exp(−A·softplus)</td><td>scalar</td><td>decay rate</td></tr>
+      </table>
+      <p style="font-size:14.5px;color:var(--faint);margin-top:14px">
+        A short depthwise causal conv over <span class="k">q</span>,<span class="k">k</span>,<span class="v">v</span>
+        adds local context first. <code>A</code> is a learned per-head constant, so α is a
+        discretised decay <code>e<sup>−AΔt</sup></code> — the sigmoid and softplus are what
+        keep both gates inside (0,1).
+      </p>
+    </div>
+    <div class="card gate">
+      <h3>the consequence</h3>
+      <p style="font-size:16px">
+        Every one of these depends <strong>only on token <em>t</em></strong> — none of them
+        touch <code>S</code>.
+      </p>
+      <p style="font-size:16px">
+        So all of them are computed for the <em>whole sequence in one batched matmul</em>,
+        before any recurrence runs. The state update is sequential; everything feeding it
+        is not.
+      </p>
+      <p style="font-size:15px;color:var(--dim)">
+        That's what makes a recurrent layer trainable at scale: unroll the state, and what's
+        left is dense matmuls plus a short scan.
+      </p>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 8 · heads ============ -->
+<section class="slide">
+  <div class="kicker">Scaling it up</div>
+  <h2 style="margin-bottom:16px">Everything so far was <em>one</em> head</h2>
+
+  <p style="margin-bottom:6px">
+    A real layer runs many in parallel — and the count is deliberately
+    <strong>asymmetric</strong>: 16 <span class="k">QK</span> heads, 48
+    <span class="v">V</span> heads, all 128-dim.
+  </p>
+
+  <div class="cols" style="gap:40px;align-items:start;margin-top:14px">
+    <div>
+      <div class="eq tight" style="border-color:var(--accent);line-height:1.9;margin:0">
+        <span class="k">QK</span> head 0 ─┬─► <span class="v">V</span> head 0 &nbsp;S<sub>0</sub> <span class="note">own α, β</span><br>
+        &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;├─► <span class="v">V</span> head 1 &nbsp;S<sub>1</sub> <span class="note">own α, β</span><br>
+        &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;└─► <span class="v">V</span> head 2 &nbsp;S<sub>2</sub> <span class="note">own α, β</span><br><br>
+        <span class="k">QK</span> head 1 ─┬─► <span class="v">V</span> head 3 &nbsp;S<sub>3</sub><br>
+        &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;├─► <span class="v">V</span> head 4 &nbsp;S<sub>4</sub><br>
+        &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;└─► <span class="v">V</span> head 5 &nbsp;S<sub>5</sub><br>
+        <span class="note">&nbsp;&nbsp;&nbsp;&nbsp;⋮&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;⋮</span><br><br>
+        <span class="note">16 addresses × 3 &nbsp;=&nbsp; 48 independent stores</span>
+      </div>
+      <p style="font-size:14.5px;color:var(--faint);margin-top:14px">
+        16 filing systems, 48 drawers. Three drawers per index label — the same lookup returns
+        different content from each, because each drawer has its own α and β. One can hold a
+        slow summary, its neighbours volatile detail.
+      </p>
+    </div>
+
+    <div>
+      <div class="card" style="border-color:#e8a33d44;margin-bottom:14px">
+        <h3><span class="v">V</span> heads buy capacity</h3>
+        <p style="font-size:15.5px">
+          There is <strong>one state matrix per V head</strong>. So total memory is
+        </p>
+        <div class="eq tight" style="margin:10px 0 8px;border-color:var(--accent2);background:#0d1117;font-size:15px">
+          n<sub>v</sub> · d<sub>k</sub> · d<sub>v</sub> &nbsp;=&nbsp; 48 · 128 · 128 &nbsp;≈&nbsp; <span class="v">786k</span> numbers
+        </div>
+        <p style="font-size:15px;color:var(--dim)">
+          Want a bigger memory? Add V heads. Larger variants scale exactly this number.
+        </p>
+      </div>
+      <div class="card" style="border-color:#3fb9c444">
+        <h3><span class="k">QK</span> heads buy only addressing</h3>
+        <p style="font-size:15.5px">
+          Duplicating them adds <strong>zero</strong> capacity — just more ways to index —
+          while costing a full-width projection. So keep them few and <em>share</em> each
+          address across a group.
+        </p>
+      </div>
+      <p style="font-size:14.5px;color:var(--faint);margin-top:14px">
+        Note this is the <strong>inverse of GQA</strong>. GQA shares few KV heads across many
+        Q heads to shrink a cache that grows with length. Here the state never grows, so the
+        scarce resource is capacity — and V heads are what you buy it with.
+      </p>
+    </div>
+  </div>
+</section>
+
+</div>
+
+<div id="nav">
+  <span id="count"></span>
+  <button id="prev">←</button>
+  <button id="next">→</button>
+</div>
+<div id="hint">← → or space to navigate</div>
+
+<script>
+const slides=[...document.querySelectorAll('.slide')];
+let cur=0;
+function show(i){
+  cur=Math.max(0,Math.min(slides.length-1,i));
+  slides.forEach((s,j)=>s.classList.toggle('on',j===cur));
+  document.getElementById('bar').style.width=((cur+1)/slides.length*100)+'%';
+  document.getElementById('count').textContent=(cur+1)+' / '+slides.length;
+}
+document.getElementById('next').onclick=()=>show(cur+1);
+document.getElementById('prev').onclick=()=>show(cur-1);
+addEventListener('keydown',e=>{
+  if(['ArrowRight','PageDown',' '].includes(e.key)){e.preventDefault();show(cur+1)}
+  if(['ArrowLeft','PageUp'].includes(e.key)){e.preventDefault();show(cur-1)}
+  if(e.key==='Home')show(0);
+  if(e.key==='End')show(slides.length-1);
+});
+show(0);
+</script>
+</body>
+</html>

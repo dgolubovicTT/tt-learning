@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Model Architecture</title>
+<link rel="stylesheet" href="../shell.css">
+</head>
+<body>
+<div class="wrap">
+
+  <p class="crumb"><a href="../">tt-learning</a> &nbsp;/&nbsp; model architecture</p>
+
+  <header>
+    <h1>Model architecture</h1>
+    <p class="lede">
+      What the layers themselves are doing — the shapes, the state each one carries, and where
+      that state has to live once the model runs on real hardware.
+    </p>
+  </header>
+
+  <div class="list">
+    <a class="item" href="gated-deltanet.html">
+      <div class="row">
+        <h2>Gated DeltaNet</h2>
+        <span class="meta">Slide deck</span>
+      </div>
+      <p>
+        Linear attention as a memory you write to. Why a matrix is an associative store, why
+        plain accumulation can never update an entry, and how the delta rule plus a decay gate
+        fix that &#8212; ending on the head layout that ships in Qwen3-Next, where
+        <code>V</code> heads buy capacity and <code>QK</code> heads only buy addressing.
+      </p>
+    </a>
+  </div>
+
+  <footer>
+    Presented as a deck &#8212; use <code>&#8592;</code> / <code>&#8594;</code> or space to move through it.
+  </footer>
+
+</div>
+</body>
+</html>
